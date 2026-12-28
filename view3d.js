@@ -5,7 +5,7 @@
 
 const V3 = (() => {
   const st = { yaw: -0.55, pitch: 0.28, dist: 3000, target: [0, 0, 0], view: "all", fronts: "on", explode: false, dims: true,
-    sel: null, open: {}, free: false }; // free — мастер сам приблизил или сдвинул: кадр за ним не подгоняем
+    sel: null, only: "", open: {}, free: false }; // free — мастер сам приблизил или сдвинул: кадр за ним не подгоняем
   let canvas, gl, prog, wrap, lab, scene = null, key = null, chunks = [], groups = [], picks = [], dimBuf = null, labels = [];
   let boundsLo = [0, 0, 0], boundsHi = [1, 1, 1], raf = 0, kx = 0, last = 0, ro = null, onPick = () => {}, failed = "", bg = [1, 1, 1], goal = null, fitDist = 1, fresh = false;
   const STRIDE = 17, AX = { x: 0, y: 1, z: 2 };
@@ -326,13 +326,14 @@ const V3 = (() => {
   }
   function fit() { // всё изделие — с размерами, открытыми дверями и ящиками — в кадр
     const pts = [], box = (lo, hi, f) => { for (let i = 0; i < 8; i++) pts.push(f([0, 1, 2].map(k => ((i >> k) & 1 ? hi[k] : lo[k])))); };
-    box(boundsLo, boundsHi, p => p);
-    picks.forEach(p => {
-      if ((p.g < 0 && !st.explode) || !visible(p.f)) return;
+    const one = st.only ? picks.filter(p => p.pid.startsWith(st.only)) : []; // в кадре один шкаф
+    if (!one.length) box(boundsLo, boundsHi, p => p);
+    (one.length ? one : picks).forEach(p => {
+      if ((p.g < 0 && !st.explode && !one.length) || !visible(p.f)) return;
       const { M, T } = pose(p.g, st.open[p.g] ? 1 : 0), X = st.explode ? 1 : 0;
       box(p.lo, p.hi, ([x, y, z]) => { x -= M[2]; z -= M[3]; return [M[0] * x + M[1] * z + M[2] + T[0] + X * p.ex[0], y + X * p.ex[1], M[0] * z - M[1] * x + M[3] + T[2] + X * p.ex[2]]; });
     });
-    if (st.dims && !st.explode && scene) for (const d of scene.dims) pts.push(d.a, d.b);
+    if (st.dims && !st.explode && scene && !one.length) for (const d of scene.dims) pts.push(d.a, d.b);
     const lo = [0, 1, 2].map(k => Math.min(...pts.map(p => p[k]))), hi = [0, 1, 2].map(k => Math.max(...pts.map(p => p[k])));
     st.target = lo.map((x, k) => (x + hi[k]) / 2);
     const c = camera(), a = aspect();
@@ -369,6 +370,7 @@ const V3 = (() => {
     return false;
   }
   const visible = f => !(f && st.fronts === "off");
+  const chosen = pid => (Array.isArray(st.sel) ? st.sel.includes(pid) : pid === st.sel);
   function draw() {
     if (!gl || !prog || !scene || !wrap.isConnected || !canvas.width) return;
     const c = camera(), V = matrix(c), U = prog.u;
@@ -380,7 +382,7 @@ const V3 = (() => {
     gl.uniform1f(U.X, kx * kx * (3 - 2 * kx));
     gl.uniform3fv(U.K, ACCENT);
     gl.uniform3fv(U.D, norm([-0.12 * c.r[0] - 0.9 * c.f[0], 0.6, -0.12 * c.r[2] - 0.9 * c.f[2]])); // свет — слева из-за плеча
-    const sel = st.sel == null ? [-9] : picks.map((p, i) => (p.pid === st.sel ? i : -1)).filter(i => i >= 0);
+    const sel = st.sel == null ? [-9] : picks.map((p, i) => (chosen(p.pid) ? i : -1)).filter(i => i >= 0);
     const put = ch => { const p = pose(ch.g); gl.uniform4fv(U.M, p.M); gl.uniform3fv(U.T, p.T); };
     const faces = (ch, alpha) => {
       put(ch); bind(ch.vb);
@@ -414,7 +416,7 @@ const V3 = (() => {
         bind(ch.lb); gl.disable(gl.DEPTH_TEST); gl.drawArrays(gl.LINES, 0, ch.ln); gl.enable(gl.DEPTH_TEST);
       }
     }
-    const dims = st.dims && !st.explode && !kx;
+    const dims = st.dims && !st.explode && !kx && !st.only;
     if (dims && dimBuf && dimBuf.n) {
       gl.uniform4f(U.M, 1, 0, 0, 0); gl.uniform3f(U.T, 0, 0, 0); gl.uniform1f(U.S, -9);
       gl.uniform4f(U.L, ACCENT[0], ACCENT[1], ACCENT[2], 1); gl.uniform1f(U.A, 1);
@@ -547,7 +549,7 @@ const V3 = (() => {
     enter(id) {
       if (id === key) return;
       key = id; fresh = true; kx = 0; goal = null;
-      Object.assign(st, { sel: null, open: {}, fronts: "on", explode: false, free: false, view: "all", yaw: VIEWS.all[0], pitch: VIEWS.all[1] });
+      Object.assign(st, { sel: null, only: "", open: {}, fronts: "on", explode: false, free: false, view: "all", yaw: VIEWS.all[0], pitch: VIEWS.all[1] });
     },
     // el — место на экране; sc — сцена движка; id — проект
     mount(el, sc, id, pickCb) {
@@ -565,7 +567,7 @@ const V3 = (() => {
         scene = sc;
         if (prog) build();
         if (!fresh && groups.length === n) groups.forEach((g, i) => { g.k = was[i]; }); else st.open = {};
-        if (st.sel != null && !picks.some(p => p.pid === st.sel)) st.sel = null;
+        if (st.sel != null && !picks.some(p => chosen(p.pid))) st.sel = null;
         if (!st.free && box !== [...boundsLo, ...boundsHi].join()) refit = true; // размеры изменились — снова в кадр
       }
       if (refit) fit(); else if (turned) reframe();
@@ -584,6 +586,17 @@ const V3 = (() => {
     fronts(v) { st.fronts = v; glide(); redraw(); },
     explode() { st.explode = !st.explode; if (st.explode) st.open = {}; glide(); redraw(); },
     dims() { st.dims = !st.dims; glide(); redraw(); },
+    mark(pids, only = "") { // крепёж и сборка: подсветить детали, приблизить их шкаф (only — начало id его деталей)
+      st.sel = pids && pids.length ? pids : null;
+      const moved = only !== st.only;
+      if (only && !st.only) st.was = [st.yaw, st.pitch];
+      if (only && moved) [st.yaw, st.pitch] = [-0.22, 0.2]; // почти спереди: соседний холодильник не загораживает
+      if (!only && st.only) [st.yaw, st.pitch] = st.was;
+      st.only = only;
+      if (!gl) return;
+      if (moved) { st.free = false; glide(); }
+      redraw();
+    },
     select(pid) { // «Показать в 3D»: деталь за фасадом видна сквозь него
       st.sel = pid;
       const p = picks.find(x => x.pid === pid);

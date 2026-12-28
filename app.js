@@ -941,7 +941,8 @@ const TABS = {
           <input class="inp" style="width:64px" data-fit="${esc(f.name)}" inputmode="numeric" value="${f.qty}">
           <span class="r num" style="min-width:76px">${sum(l)}</span></div>`;
       }).join("") || `<div class="row hint">Без фурнитуры.</div>`}</div>
-      <div class="btns"><button class="btn ghost" data-act="modal" data-m="fitadd">+ Фурнитура</button></div>
+      <div class="btns"><button class="btn ghost" data-act="modal" data-m="fitadd">+ Фурнитура</button>
+        <button class="btn ghost" data-act="spage" data-v="hard">Крепёж: к какой детали и сколько саморезов</button></div>
       ${est ? `<div class="sec"><div class="total"><span>Итого</span><span class="num">${money(est.total)} грн</span></div>
         ${est.missing.length ? `<div class="row"><span class="hint">Без цены, не вошло в итог: ${est.missing.map(esc).join(", ")}</span></div>` : ""}</div>` : ""}`;
   },

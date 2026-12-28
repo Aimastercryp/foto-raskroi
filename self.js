@@ -6,8 +6,11 @@
    Файл грузится раньше app.js: к его функциям обращаемся только изнутри своих. */
 
 const SELF = (() => {
-  // page: home-страницы what | more | photo, шаги step, итог done, дальше order | buy | build
-  const st = { page: "done", n: 0, slot: "front", err: null, photo: null, near: [], kept: false, room: "main", guide: null };
+  // page: home-страницы what | more | photo, шаги step; готовая мебель — вкладки done | order | hard | build
+  // open — раскрытая строка, tab — вид крепежа (buy | where), row — выбранная строка крепежа или шаг, glass — смотреть сквозь дверцы,
+  // edit — зашли в шаги поправить готовую мебель
+  const st = { page: "done", n: 0, slot: "front", err: null, photo: null, near: [], kept: false, room: "main", guide: null,
+    open: "", tab: "buy", row: "", glass: false, edit: false, tone: "" };
   let PAL = [], TOPS = [];
 
   // ---------- размеры: человек мерит рулеткой — в сантиметрах ----------
@@ -113,7 +116,7 @@ const SELF = (() => {
       spec: what === "kitchen" ? { wall: 3000, ceiling: 2700, worktop: 860, fridge_w: 600, fridge_h: 1850, fridge_d: 650, ...extra } : { w: it.width, h: it.height, d: it.depth, ...extra },
       col: { body: as("body", PAL, "code") || (what === "item" && as("front", PAL, "code")) || white, front: as("front", PAL, "code") || white,
         front_up: as("front_up", PAL, "code"), top: as("top", TOPS, "t") || TOPS[0].t } } };
-    Object.assign(st, { page: "step", n: 0, slot: what === "kitchen" ? "front" : "body", err: null, near: [], kept: false });
+    Object.assign(st, { page: "step", n: 0, slot: what === "kitchen" ? "front" : "body", err: null, near: [], kept: false, open: "", edit: false, tone: "" });
     S.r = null; S.out = null; S.fromSingle = null; S.modal = null;
     S.screen = "self";
     build();
@@ -160,10 +163,14 @@ const SELF = (() => {
   }
 
   // ---------- кусочки ----------
-  const opt = (key, label, list, cur, small = "") => `<div class="row col"><div class="lbl">${label}${small ? `<small>${small}</small>` : ""}</div>
+  const opt = (key, label, list, cur, small = "") => `<div class="row col">${label || small ? `<div class="lbl">${label}${small ? `<small>${small}</small>` : ""}</div>` : ""}
     <div class="seg">${list.map(([v, t]) => `<button data-act="sset" data-k="${key}" data-v='${esc(JSON.stringify(v))}' class="${cur === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
   const num = (key, label, small = "") => `<div class="row"><div class="lbl">${label}${small ? `<small>${small}</small>` : ""}</div>
     <span class="field"><input class="inp" data-act="snum" data-k="${key}" inputmode="decimal" value="${plan().spec[key] == null ? "" : cm(plan().spec[key])}"><span class="unit">см</span></span></div>`;
+  // вопрос строкой: видно, что выбрано; нажали — варианты. Так весь шаг умещается на одном экране
+  const fold = (id, label, value, body, cls = "") => `<div class="q ${cls} ${st.open === id ? "open" : ""}"><button class="qh" data-act="sopen" data-id="${esc(id)}" aria-expanded="${st.open === id}">
+    <span class="t">${label}</span><span class="v">${value}</span><i></i></button>${st.open === id ? `<div class="qb">${body}</div>` : ""}</div>`;
+  const pick1 = (key, label, list, cur, small = "") => fold(key, label, (list.find(([v]) => v === cur) || ["", "—"])[1], opt(key, small, list, cur));
   const bar = (html, sum = "") => `<div class="bar"><div class="in">${sum ? `<div class="sum">${sum}</div>` : ""}<div class="acts">${html}</div></div></div>`;
   const backBtn = `<button class="btn ghost" data-act="sback">Назад</button>`;
   const ICON = { // рисунки изделий: 48×40, линии цветом текста
@@ -219,29 +226,34 @@ const SELF = (() => {
       ${bar(`${backBtn}${photoBtn("Другое фото", "btn ghost")}`)}`,
     step: () => {
       const all = steps(), [id, title] = all[st.n] || all[0], last = st.n >= all.length - 1;
-      return `<div class="sdots">${all.map(([, t], i) => `<span class="${i === st.n ? "on" : i < st.n ? "done" : ""}">${t}</span>`).join("")}</div>
+      return `<div class="sdots">${all.map(([, t], i) => `<button data-act="sgo" data-n="${i}" class="${i === st.n ? "on" : i < st.n || st.edit ? "done" : ""}">${t}</button>`).join("")}</div>
         ${view("mini")}
         ${trouble()}
         <h1>${{ wall: "Ваша стена", tech: "Ваша техника", color: "Ваш цвет", size: "Ваши размеры", inside: "Что внутри" }[id] || title}</h1>${id === "wall" ? `<p class="sub">Пока считаем прямую кухню — вдоль одной стены. Угловая будет позже.</p>` : ""}
         ${STEPS[id]()}
-        ${bar(`${backBtn}<button class="btn" data-act="snext" ${st.err && last ? "disabled" : ""}>${last ? "Готово" : "Далее"}</button>`,
+        ${bar(`${backBtn}<button class="btn" data-act="snext" ${st.err && (last || st.edit) ? "disabled" : ""}>${last || st.edit ? "Готово" : "Далее"}</button>`,
           !st.err && S.r && S.r.ok && S.r.estimate ? `Материалы примерно ${Math.round(S.r.estimate.total).toLocaleString("ru-RU")} грн` : "")}`;
     },
     done: () => {
-      const r = S.r, ok = r && r.ok, est = ok && r.estimate, pl = plan();
-      return `<h1>${esc(cmText(title()))}</h1>
+      const r = S.r, ok = r && r.ok, est = ok && r.estimate, pl = plan(), g = ok ? guide() : {}, h = g.hardware;
+      const parts = ok ? r.parts.reduce((a, p) => a + p.qty, 0) : 0, plates = ok ? r.sheets.reduce((a, s) => a + s.sheets, 0) : 0;
+      const of = (...ks) => (h ? h.items.filter(x => ks.includes(x.kind)).reduce((a, x) => a + x.n, 0) : 0);
+      const hard = [[of("conf"), CONF], [h ? h.screws : 0, SCREW], [of("hinge"), ["петля", "петли", "петель"]], [of("slide"), ["пара направляющих", "пары направляющих", "пар направляющих"]]]
+        .filter(x => x[0]).map(x => plural(...x)).join(", ");
+      return `<button class="link up" data-act="home">‹ Все проекты</button>
+        <h1>${esc(cmText(title()))}</h1>
         ${ok ? view("big") : bannerHTML()}
         ${ok ? viewBar() : ""}
         ${notes()}
-        ${pl ? `<div class="btns three">${steps().map(([, t], i) => `<button class="btn ghost" data-act="sgo" data-n="${i}">${t}</button>`).join("")}</div>`
+        ${pl ? `<h2>Поменять</h2><div class="btns three">${steps().map(([, t], i) => `<button class="btn ghost" data-act="sgo" data-n="${i}">${t}</button>`).join("")}</div>`
           : `<div class="btns"><button class="btn ghost" data-act="sdetail">Изменить размеры и детали</button></div>`}
-        ${est ? cost(est) : ""}
         ${ok ? `<h2>Что дальше</h2><div class="sec">
-          ${next("order", "1", "Заказать детали", "Файлы для Viyar: распилят и закромят по вашим размерам")}
-          ${next("buy", "2", "Купить", "Петли, ручки, направляющие и остальное — списком")}
-          ${next("build", "3", "Собрать", "По шагам, с 3D-схемой")}</div>` : ""}
+          ${next("order", "1", "Заказать детали", `${plural(parts, ["деталь", "детали", "деталей"])}, ${plural(plates, ["лист", "листа", "листов"])} плиты. Распилят и закромят по вашим размерам`)}
+          ${next("hard", "2", "Купить крепёж", hard || "Списком, с количеством")}
+          ${next("build", "3", "Собрать", g.modules && g.modules.length > 1 ? `${plural(g.modules.length, ["шкаф", "шкафа", "шкафов"])}, каждый по шагам` : "По шагам, с 3D-схемой")}</div>` : ""}
+        ${est ? cost(est) : ""}
         <div class="btns"><button class="btn ghost" data-act="sdetail">Подробно: каждая деталь, раскрой, смета</button></div>
-        ${bar(`<button class="btn ghost" data-act="home">Все проекты</button><button class="btn" data-act="spage" data-v="order" ${ok ? "" : "disabled"}>Заказать детали</button>`)}`;
+        ${tabs()}`;
     },
     order: () => {
       const r = S.r, pl = plan(), chk = (pl && pl.out && pl.out.check) || [], o = S.out, src = (r.price_src || {}).sheets || {};
@@ -255,7 +267,8 @@ const SELF = (() => {
           ${chk.length ? `<p class="hint" style="margin:0 0 10px">Размеры техники — в её инструкции, раздел «Встраивание». У разных моделей они отличаются.</p>` : ""}</div>
         ${r.blocked ? `<div class="note error">В мебели есть ошибка, файлы не создаются. ${esc((r.issues.find(i => i.level === "error" && !i.accepted) || {}).message || "")}</div>` : ""}
         <h2>Как заказать</h2><div class="sec">
-          ${li(1, "Скачайте файлы", "По одному на каждую плиту. Кнопка внизу.")}
+          ${li(1, "Скачайте файлы", "По одному на каждую плиту.")}
+          <button class="btn" style="margin:2px 0 12px" data-act="file" data-k="viyar" ${r.blocked || S.busy ? "disabled" : ""}>Скачать файлы</button>
           ${li(2, "Зайдите на viyar.pro", "Войдите или зарегистрируйтесь, создайте проект «Плитні матеріали».")}
           ${li(3, "Добавьте плиты по коду", r.sheets.map(s => { const x = src[s.material]; return `${x && x.code ? `<b class="code">${esc(x.code)}</b> ` : ""}${esc(s.material)} — ${s.sheets} л.${nf(s.material).length ? ` <b class="code">→ файл ${nf(s.material).join(", ")}</b>` : ""}`; }).join("<br>"))}
           ${li(4, "Загрузите файлы", `«Деталі → Імпорт з текстового файлу»: файл к своей плите${o && o.files ? " — номера в шаге 3" : ""}.`)}
@@ -263,40 +276,96 @@ const SELF = (() => {
         ${o && o.todo && o.todo.length ? `<h2>Это файл не передаёт — отметьте на сайте руками</h2><div class="sec"><ul class="todo">${o.todo.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div>` : ""}
         <h2>Если пилить не в Viyar</h2><div class="btns two"><button class="btn ghost" data-act="file" data-k="xlsx" ${S.busy ? "disabled" : ""}>Список деталей (Excel)</button>
           <button class="btn ghost" data-act="cutpdf" ${S.busy ? "disabled" : ""}>Схема распила (PDF)</button></div>
-        ${bar(`${backBtn}<button class="btn" data-act="file" data-k="viyar" ${r.blocked || S.busy ? "disabled" : ""}>Скачать файлы</button>`)}`;
+        ${tabs()}`;
     },
-    buy: () => {
-      const r = S.r, est = r.estimate, buy = (plan() && plan().out && plan().out.buy) || [];
-      return `<h1>Купить</h1><p class="sub">Количество посчитано на всю мебель. Цены — недорогие позиции Viyar, для ориентира.</p>
-        <h2>Фурнитура</h2><div class="sec">${r.fittings.map(f => {
-          const l = est && est.lines.find(x => x.name === f.name);
-          return `<div class="item"><span class="t"><b>${esc(f.name.replace(/, пар$/, ""))}</b><small>${l ? `${money(l.price)} грн` : "цены в каталоге нет"}</small></span><span class="r">${count(f)}</span></div>`;
-        }).join("") || `<div class="row hint">Фурнитура не нужна.</div>`}</div>
-        ${buy.length ? `<h2>Отдельно</h2><div class="sec"><ul class="todo">${buy.map(x => `<li>${esc(cmText(x))}</li>`).join("")}</ul></div>` : ""}
-        <div class="btns"><button class="btn ghost" data-act="scopy">Скопировать список</button></div>
-        ${bar(`${backBtn}<button class="btn" data-act="spage" data-v="build">Как собрать</button>`)}`;
+    hard: () => {
+      const g = guide(), h = g.hardware;
+      if (!g.ok) return `<h1>Крепёж</h1><div class="note error">${esc(g.error)}</div>${tabs()}`;
+      return `<h1>Крепёж</h1>
+        <div class="seg modes"><button data-act="stab" data-v="buy" class="${st.tab === "buy" ? "on" : ""}">Что купить</button>
+          <button data-act="stab" data-v="where" class="${st.tab === "where" ? "on" : ""}">Куда ставить</button></div>
+        ${st.tab === "buy" ? shop(h) : places(h)}
+        ${tabs()}`;
     },
     build: () => {
-      const P = eff(), key = JSON.stringify(P); // детали могли поменять в подробном режиме
-      if (!st.guide || st.gkey !== key) { st.guide = Engine.call("api.guide(json.loads(P), CAT)", { P }); st.gkey = key; }
-      const g = st.guide;
-      if (!g.ok) return `<h1>Собрать</h1><div class="note error">${esc(g.error)}</div>${bar(`${backBtn}<span></span>`)}`;
-      const ol = xs => `<ol class="how">${xs.map(x => `<li><b>${esc(x.t)}</b><span>${esc(cmText(x.d))}</span></li>`).join("")}</ol>`;
-      const many = g.modules.length > 1;
-      return `<h1>Собрать</h1>${view("mini")}${viewBar(true)}
-        <h2>Инструмент</h2><p class="sub">${g.tools.map(esc).join(", ")}.</p>
-        <h2>Сначала</h2><div class="sec">${ol(g.before)}</div>
-        <h2>${many ? "Каждый шкаф" : "Сборка"}</h2>${many ? `<p class="sub">Номера — на схеме выше и в названиях деталей.</p>` : ""}
-        ${g.modules.map(m => (many ? `<details class="sec"><summary><b>${esc(m.code)}</b> ${esc(cmText(`${m.title} мм`))}</summary>${ol(m.steps)}</details>` : `<div class="sec">${ol(m.steps)}</div>`)).join("")
-          || `<p class="sub">Это набор деталей — порядок сборки зависит от вашей задумки.</p>`}
-        ${g.after.length ? `<h2>На месте</h2><div class="sec">${ol(g.after)}</div>` : ""}
-        ${bar(`${backBtn}<button class="btn" data-act="spage" data-v="done">К моей мебели</button>`)}`;
+      const g = guide();
+      if (!g.ok) return `<h1>Сборка</h1><div class="note error">${esc(g.error)}</div>${tabs()}`;
+      const many = g.modules.length > 1, did = S.p.did || {};
+      const list = (xs, at) => xs.map((x, i) => { const key = `${at}/${i}`; return `<div class="step1 ${st.row === key ? "on" : ""} ${did[`${at}/${x.t}`] ? "did" : ""}">
+        <button class="num1" data-act="sdid" data-id="${esc(`${at}/${x.t}`)}" title="Отметить: сделано" aria-label="Отметить шаг">${did[`${at}/${x.t}`] ? "✓" : i + 1}</button>
+        <button class="t" data-act="srow" data-id="${key}" data-at="${esc(at)}" data-pids="${esc(JSON.stringify(x.pids || []))}"><b>${esc(x.t)}</b><span>${esc(cmText(x.d))}</span>${chips(x.need || [], g.hardware)}</button></div>`; }).join("");
+      const ready = (xs, at) => { const n = xs.filter(x => did[`${at}/${x.t}`]).length; return n === xs.length ? "готов" : n ? `${n} из ${xs.length}` : plural(xs.length, ["шаг", "шага", "шагов"]); };
+      return `<h1>Сборка</h1>${view("mini")}${viewBar(true)}
+        <p class="sub">Нажмите на шаг — покажу эти детали на схеме. Номер шага — отметка «сделано».</p>
+        <div class="sec">${fold("tools", "Инструмент", "", `<ul class="todo">${g.tools.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`)}</div>
+        <h2>Сначала</h2><div class="sec">${list(g.before, "до")}</div>
+        <h2>${many ? "Каждый шкаф" : "Сборка"}</h2>
+        ${many ? `<div class="sec">${g.modules.map(m => fold(`m:${m.id}`, `<span><b>${esc(modName(m))}</b><small>${esc(cmText(`${m.title} мм`).slice(modName({ title: m.title }).length + 1))}</small></span>`, ready(m.steps, m.id), list(m.steps, m.id), "short")).join("")}</div>`
+          : g.modules.length ? `<div class="sec">${list(g.modules[0].steps, "один")}</div>` : `<p class="sub">Это набор деталей — порядок сборки зависит от вашей задумки.</p>`}
+        ${g.after.length ? `<h2>На месте</h2><div class="sec">${list(g.after, "после")}</div>` : ""}
+        ${tabs()}`;
     },
   };
-  const count = f => `${f.qty} ${/, пар$/.test(f.name) ? "пар" : "шт"}`;
+  // ---------- крепёж: сколько, что это и к какой детали ----------
+  const CONF = ["конфирмат", "конфирмата", "конфирматов"], SCREW = ["саморез", "самореза", "саморезов"];
+  const plural = (n, f) => { const k = n % 100; return `${n} ${k > 10 && k < 20 ? f[2] : n % 10 === 1 ? f[0] : n % 10 >= 2 && n % 10 <= 4 ? f[1] : f[2]}`; };
+  const units = (n, u) => (u === "пар" ? plural(n, ["пара", "пары", "пар"]) : `${n} ${u}`);
+  const HW = { // рисунки крепежа 24×24
+    conf: "M8 3h8v4H8zM12 7v14M9 10l6 2M9 13.500l6 2M9 17l6 2", screw: "M7 4h10l-5 4zM12 8v13M9.500 11l5 1.500M9.500 14l5 1.500M9.500 17l5 1.500",
+    ecc: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M8 12h8M12 8v8", dowel: "M9 3h6v18H9zM9 8l6 1M9 15l6 1", pin: "M3 12h10M13 7h6v10h-6z",
+    hinge: "M3 5h7v14H3zM10 10h5v4h-5M15 4h6v16h-6z", slide: "M3 7h18v4H3zM7 14h14v4H7z", handle: "M4 17V9h16v8", leg: "M6 4h12v3H6zM10 7v9M14 7v9M7 16h10v4H7z",
+    clip: "M5 4v16h4V4zM9 9h5a3 3 0 1 1 0 6H9", bolt: "M8 3h8v5H8zM12 8v13M10 12h4M10 15h4M10 18h4", foot: "M12 3v9M6 12h12l-2 5H8z", hanger: "M4 4h9v14H4zM13 8h4a3 3 0 0 1 3 3v2", corner: "M5 4v15h15M5 4h4v11h11v4", tie: "M3 7h4v10H3zM17 7h4v10h-4zM7 12h10",
+    anchor: "M4 8h12l5 4-5 4H4zM8 8v8M12 8v8", rod: "M2 10h20v4H2z", flange: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8.500a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0-7",
+    led: "M3 9h18v5H3zM7 17v2M12 17v2M17 17v2", other: "M5 5h14v14H5z",
+  };
+  const hw = k => `<svg class="hw" viewBox="0 0 24 24" aria-hidden="true"><path d="${HW[k] || HW.other}"/></svg>`;
+  const chips = (use, h) => (use.length ? `<span class="hchips">${use.map(([k, n]) => { const w = h.words[k] || ["other", k, k, k]; return `<span>${hw(w[0])}${esc(plural(n, w.slice(1)))}</span>`; }).join("")}</span>` : "");
+  const GROUPS = [["Скрутить корпус", ["conf", "ecc", "dowel", "pin", "tie"]], ["Саморезы", ["screw"]], ["Механизмы", ["hinge", "slide"]],
+    ["Ручки, ножки, штанги", ["handle", "bolt", "leg", "foot", "clip", "rod", "flange"]], ["К стене", ["hanger", "corner", "anchor"]], ["Свет и остальное", ["led", "other"]]];
+  const modName = m => `${m.code ? `${m.code} ` : ""}${String(m.title).replace(/ \d+(?:[.,]\d+)?×\d.*$/, "")}`;
+  function guide() { // детали могли поменять в подробном режиме — считаем заново, только когда поменялось
+    const P = eff(), key = JSON.stringify(P);
+    if (!st.guide || st.gkey !== key) { st.guide = Engine.call("api.guide(json.loads(P), CAT)", { P }); st.gkey = key; }
+    return st.guide;
+  }
+  const extras = () => ((plan() && plan().out && plan().out.buy) || []).filter(x => !/^(Стяжки межсекционные|Крепёж к стене|Уголки и дюбели)/.test(x)); // эти уже в списке, с количеством
+  function shop(h) {
+    const est = S.r.estimate, spots = name => [...h.modules.map(m => [m, m.rows]), [null, h.joins]].map(([m, rows]) => {
+      const xs = rows.map((r, i) => [r, i]).filter(([r]) => r.use.some(u => u[0] === name));
+      if (!xs.length) return "";
+      const li = ([r, i]) => { const n = r.use.find(u => u[0] === name)[1], t = `<span class="t">${esc(cmText(r.part))}${r.n > 1 ? ` <small>× ${r.n}</small>` : ""}</span><b>${n}</b>`;
+        return r.pids.length ? `<button class="spot" data-act="sspot" data-m="${esc(m ? m.id : "")}" data-i="${i}">${t}<i></i></button>` : `<div class="spot">${t}<i class="no"></i></div>`; };
+      return `${m && h.modules.length > 1 ? `<h4>${esc(modName(m))}</h4>` : m ? "" : `<h4>Между шкафами</h4>`}${xs.map(li).join("")}`;
+    }).join("");
+    const item = x => { const l = est && est.lines.find(e => e.name === x.name);
+      return fold(`h:${x.name}`, `${hw(x.kind)}<span><b>${esc(x.title)}</b>${x.text ? `<small>${esc(x.text)}</small>` : ""}</span>`,
+        `<b>${units(x.n, x.unit)}</b>${x.take > x.n ? `<small>купите ${x.take}</small>` : ""}`,
+        `${x.manual ? `<p class="hint">Количество поменяли вручную.</p>` : ""}${spots(x.name)}${l ? `<p class="hint">Примерно ${money(l.price)} грн за ${x.unit === "пар" ? "пару" : x.unit === "м" ? "метр" : "штуку"}.</p>` : ""}`, "hq"); };
+    const buy = extras();
+    return `<p class="sub">Посчитано на всю мебель. Нажмите на строку — покажу, к какой детали.</p>
+      ${GROUPS.map(([t, ks]) => { const xs = h.items.filter(x => ks.includes(x.kind)); return xs.length ? `<h2>${t}${ks[0] === "screw" ? ` — всего ${h.screws}` : ""}</h2><div class="sec">${xs.map(item).join("")}</div>` : ""; }).join("") || `<div class="note">Крепёж не нужен.</div>`}
+      ${buy.length ? `<h2>Ещё понадобится</h2><div class="sec"><ul class="todo">${buy.map(x => `<li>${esc(cmText(x))}</li>`).join("")}</ul></div>` : ""}
+      <div class="btns"><button class="btn" data-act="scopy">Скопировать список для магазина</button></div>
+      <p class="hint" style="margin:10px 6px">«Купите» — с запасом: мелочь теряется. Саморезы посчитаны под обычную фурнитуру; если в вашей отверстий больше, возьмите ещё. Цены — недорогие позиции Viyar.</p>`;
+  }
+  function places(h) {
+    const many = h.modules.length > 1, sum = m => { const s = {}; m.rows.forEach(r => r.use.forEach(([k, n]) => { const w = h.words[k]; if (w && (w[0] === "conf" && k === "Конфирматы" || w[0] === "screw")) s[w[0]] = (s[w[0]] || 0) + n; }));
+      return [s.conf ? plural(s.conf, CONF) : "", s.screw ? plural(s.screw, SCREW) : ""].filter(Boolean).join(", "); };
+    const rows = (xs, at) => xs.map((r, i) => { const key = `${at}/${i}`, t = `<b>${esc(cmText(r.part))}${r.n > 1 ? ` <small>× ${r.n}</small>` : ""}</b>${chips(r.use, h)}${r.text ? `<span>${esc(r.text)}</span>` : ""}`;
+      return `<div class="step1 ${st.row === key ? "on" : ""}" id="r-${esc(key)}">${r.pids.length ? `<button class="t" data-act="srow" data-id="${esc(key)}" data-at="${esc(at)}" data-pids="${esc(JSON.stringify(r.pids))}">${t}</button>` : `<div class="t">${t}</div>`}</div>`; }).join("");
+    return `${view("mini")}
+      <p class="sub">${many ? "Выберите шкаф, потом деталь — подсвечу её. " : "Нажмите на деталь — подсвечу её. "}Или нажмите прямо на схему.</p>
+      ${many ? `<div class="sec">${h.modules.map(m => fold(`m:${m.id}`, `<span><b>${esc(modName(m))}</b><small>${sum(m)}</small></span>`, "", rows(m.rows, m.id))).join("")}</div>`
+        : `<div class="sec">${h.modules.map(m => rows(m.rows, "один")).join("")}</div>`}
+      ${h.joins.length ? `<h2>На месте</h2><div class="sec">${rows(h.joins, "между")}</div>` : ""}`;
+  }
   const drawersNow = () => { const pl = plan(), o = pl.out || {}; return o.drawers ?? pl.spec.drawers ?? (preset().item.drawers || 0); }; // сколько вышло на деле
   const title = () => (plan() && !isKitchen() ? `${(preset().item.name || (preset().t ?? "")) || "Мебель"} ${["w", "h", "d"].map(k => cm(plan().spec[k])).join("×")} см`
     : S.r && S.r.ok ? (isOrder() ? S.p.title || S.r.title : `${S.p.item.name || S.r.title}`) : S.p.name || "Мебель");
+  const TAB = [["done", "Мебель", "M4 4h16v15H4zM12 4v15M9.500 11v2M14.500 11v2M6 19v2M18 19v2"], ["order", "Заказ", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"],
+    ["hard", "Крепёж", HW.conf], ["build", "Сборка", "M14 6a4 4 0 0 1 5-3l-2.500 2.500 2 2L21 5a4 4 0 0 1-5 5l-8.500 8.500a2 2 0 0 1-3-3L13 7z"]];
+  const tabs = () => `<nav class="bar nav"><div class="in">${TAB.map(([v, t, d]) => `<button data-act="${v === "done" && S.master.mode === "master" ? "sdetail" : "spage"}" data-v="${v}" class="${st.page === v ? "on" : ""}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${t}</button>`).join("")}</div></nav>`;
   const next = (v, n, t, d) => `<button class="item" data-act="spage" data-v="${v}"><span class="num1">${n}</span><span class="t"><b>${t}</b><small>${d}</small></span><span class="go">›</span></button>`;
 
   // 3D: холст ставит render() в #v3
@@ -304,8 +373,8 @@ const SELF = (() => {
   function view(cls) {
     if (!drawable()) return st.err ? "" : `<div class="note">3D-вид здесь недоступен, на заказ это не влияет.</div>`;
     V3.enter(S.p.id);
-    V3.plain(st.page !== "build", true);
-    const see = st.page === "step" && steps()[st.n][0] === "inside" ? "glass" : "on"; // «Что внутри» — сквозь дверцы
+    V3.plain(!["build", "hard"].includes(st.page), true);
+    const see = st.glass || (st.page === "step" && steps()[st.n][0] === "inside") ? "glass" : "on"; // «Что внутри» — сквозь дверцы
     if (V3.st.fronts !== see) V3.st.fronts = see;
     return `<div id="v3" class="v3 ${cls}${st.err ? " stale" : ""}">${st.photo && cls !== "mini" ? `<button class="thumb" data-act="modal" data-m="sphoto"><img src="${st.photo}" alt="Фото"></button>` : ""}</div>
       <div id="v3info" class="under">${card()}</div>`;
@@ -314,8 +383,13 @@ const SELF = (() => {
     ${asm ? `<button data-act="v3explode" class="${V3.st.explode ? "on" : ""}">Разобрать</button>` : ""}
     <button data-act="v3dims" class="${V3.st.dims ? "on" : ""}">Размеры</button></div>`);
   function card() { // нажали на шкаф в 3D: у кухни нижний шкаф меняется прямо здесь
-    const pid = V3.st.sel, p = pid != null && S.r && S.r.ok && S.r.parts.find(x => x.pid === pid);
+    const pid = V3.st.sel, p = typeof pid === "string" && S.r && S.r.ok && S.r.parts.find(x => x.pid === pid);
     if (!p) return "";
+    if (st.page === "hard") { // что вкручивается в эту деталь
+      const h = guide().hardware, m = h.modules.find(x => !x.id || pid.startsWith(`${x.id}:`)), use = {};
+      ((m && m.rows) || []).filter(r => r.pids.includes(pid)).forEach(r => r.use.forEach(([k, n]) => { use[k] = (use[k] || 0) + n; }));
+      return `<div class="v3card"><div><b>${esc(p.name)}${p.qty > 1 ? ` × ${p.qty}` : ""}</b>${chips(Object.entries(use), h) || `<small class="hint">Крепёж указан у соседних деталей: к ней прикручивают их.</small>`}</div></div>`;
+    }
     const mid = isOrder() ? pid.slice(0, pid.indexOf(":")) : "";
     if (st.page === "build") return `<div class="v3card"><div><b>${esc(p.name)}</b><small class="hint">${cm(p.length)}×${cm(p.width)} см · ${p.qty} шт</small></div></div>`;
     const m = mid && S.p.modules.find(x => x.id === mid), it = m ? m.item : S.p.item;
@@ -358,23 +432,26 @@ const SELF = (() => {
     wall: () => { const s = plan().spec; return `<div class="sec">
         ${num("wall", "Длина стены", "Мерьте внизу, посередине и вверху — берите меньшее")}
         ${num("ceiling", "Высота потолка")}</div><div class="sec">
-        ${opt("water", "Где трубы для мойки", [["left", "Слева"], ["mid", "Посередине"], ["right", "Справа"], ["", "Не важно"]], s.water || "")}
-        ${opt("uppers", "Верхние шкафы", [["norm", "Обычные"], ["ceil", "До потолка"], ["none", "Не нужны"]], s.uppers || "norm")}
-        ${opt("fronts", "Внизу", [["drawers", "Ящики"], ["doors", "Дверцы"]], s.fronts || "drawers", "Ящики удобнее, дверцы дешевле")}
-        ${opt("worktop", "Высота столешницы", [[860, "86 см"], [900, "90 см"], [940, "94 см"]], s.worktop, "Ростом до 165 см — 86, выше 180 см — 94")}</div>`; },
-    tech: () => { const s = plan().spec, oven = s.oven || "under", fr = s.fridge || "free", dish = s.dish || "built", hood = s.hood || "built"; return `<div class="sec">
-        ${opt("fridge", "Холодильник", [["free", "Отдельный"], ["built", "Встроенный"], ["none", "Не здесь"]], fr)}
-        ${fr === "free" ? num("fridge_w", "Его ширина") + num("fridge_h", "Высота") + num("fridge_d", "Глубина") : ""}
-        ${fr !== "none" ? opt("fridge_side", "Где стоит", [["left", "Слева"], ["right", "Справа"], ["", "Не важно"]], s.fridge_side || "") : ""}</div><div class="sec">
-        ${opt("oven", "Духовка", [["under", "Под варочной"], ["column", "На уровне глаз"], ["stove", "Обычная плита"], ["none", "Нет"]], oven)}
-        ${oven === "stove" ? opt("stove_w", "Ширина плиты", [[500, "50 см"], [600, "60 см"]], s.stove_w || 600)
-          : opt("hob_w", "Варочная", [[300, "30 см"], [450, "45 см"], [600, "60 см"], [800, "80 см"]], s.hob_w || 600)}
-        ${opt("gas", "Готовите на", [[false, "Электричестве"], [true, "Газе"]], !!s.gas)}
-        ${opt("hood", "Вытяжка", [["built", "Встроенная"], ["dome", "Купольная"], ["none", "Нет"]], hood)}
-        ${opt("mw", "Микроволновка", [["none", "На столешнице или нет"], ["column", "Встроить"]], s.mw || "none")}</div><div class="sec">
-        ${opt("dish", "Посудомойка", [["built", "Встроенная"], ["free", "Отдельная"], ["none", "Нет"]], dish)}
-        ${dish !== "none" ? opt("dish_w", "Её ширина", [[450, "45 см"], [600, "60 см"]], s.dish_w || 600) : ""}
-        ${opt("wash", "Стиральная машина на кухне", [["free", "Да"], ["none", "Нет"]], s.wash || "none")}</div>`; },
+        ${pick1("water", "Трубы для мойки", [["left", "Слева"], ["mid", "Посередине"], ["right", "Справа"], ["", "Не важно"]], s.water || "")}
+        ${pick1("uppers", "Верхние шкафы", [["norm", "Обычные"], ["ceil", "До потолка"], ["none", "Не нужны"]], s.uppers || "norm")}
+        ${pick1("fronts", "Нижние шкафы", [["drawers", "Ящики"], ["doors", "Дверцы"]], s.fronts || "drawers", "Ящики удобнее, дверцы дешевле")}
+        ${pick1("worktop", "Высота столешницы", [[860, "86 см"], [900, "90 см"], [940, "94 см"]], s.worktop, "Ростом до 165 см — 86, выше 180 см — 94")}</div>`; },
+    tech: () => { const s = plan().spec, oven = s.oven || "under", fr = s.fridge || "free", dish = s.dish || "built", hood = s.hood || "built";
+      const name = (list, v) => (list.find(x => x[0] === v) || ["", ""])[1], low = t => t[0].toLowerCase() + t.slice(1);
+      const FR = [["free", "Отдельный"], ["built", "Встроенный"], ["none", "Не здесь"]], SIDE = [["left", "Слева"], ["right", "Справа"], ["", "Не важно"]];
+      const OV = [["under", "Под варочной"], ["column", "На уровне глаз"], ["stove", "Обычная плита"], ["none", "Нет"]], DI = [["built", "Встроенная"], ["free", "Отдельная"], ["none", "Нет"]];
+      const HOB = [[300, "30 см"], [450, "45 см"], [600, "60 см"], [800, "80 см"]], hob = oven === "stove" ? s.stove_w || 600 : s.hob_w || 600;
+      return `<p class="sub">Стоит самое частое. Нажмите на строку, если у вас по-другому.</p><div class="sec">
+        ${fold("fridge", "Холодильник", fr === "none" ? "Не здесь" : `${name(FR, fr)}${fr === "free" ? `, ${cm(s.fridge_w)} см` : ""}${s.fridge_side ? `, ${low(name(SIDE, s.fridge_side))}` : ""}`,
+          `${opt("fridge", "", FR, fr)}${fr === "free" ? num("fridge_w", "Его ширина") + num("fridge_h", "Высота") + num("fridge_d", "Глубина") : ""}${fr !== "none" ? opt("fridge_side", "Где стоит", SIDE, s.fridge_side || "") : ""}`)}
+        ${fold("oven", "Плита и духовка", oven === "stove" ? `Обычная плита, ${cm(hob)} см` : `Варочная ${cm(hob)} см${oven === "none" ? "" : `, духовка ${low(name(OV, oven))}`}`,
+          `${opt("oven", "Духовка", OV, oven)}${oven === "stove" ? opt("stove_w", "Ширина плиты", [[500, "50 см"], [600, "60 см"]], hob) : opt("hob_w", "Ширина варочной", HOB, hob)}
+          ${opt("gas", "Готовите на", [[false, "Электричестве"], [true, "Газе"]], !!s.gas)}`)}
+        ${pick1("hood", "Вытяжка", [["built", "Встроенная"], ["dome", "Купольная"], ["none", "Нет"]], hood)}
+        ${fold("dish", "Посудомойка", `${name(DI, dish)}${dish === "none" ? "" : `, ${cm(s.dish_w || 600)} см`}`,
+          `${opt("dish", "", DI, dish)}${dish !== "none" ? opt("dish_w", "Её ширина", [[450, "45 см"], [600, "60 см"]], s.dish_w || 600) : ""}`)}
+        ${pick1("mw", "Микроволновка", [["none", "Не встраивать"], ["column", "Встроить"]], s.mw || "none")}
+        ${pick1("wash", "Стиральная машина", [["free", "Стоит на кухне"], ["none", "Не на кухне"]], s.wash || "none")}</div>`; },
     size: () => { const s = plan().spec, table = group(preset().item) === "table"; return `<div class="sec">
         ${num("w", table ? "Длина" : "Ширина")}${num("h", "Высота")}${num("d", table ? "Ширина" : "Глубина")}
         ${s.h > 2000 ? num("ceiling", "Высота потолка", "Проверю, встанет ли шкаф") : ""}</div>
@@ -392,18 +469,32 @@ const SELF = (() => {
       const sw = x => `<button class="sw1 ${cur === (top ? x.t : x.code) ? "on" : ""}" data-act="scolor" data-v="${esc(top ? x.t : x.code)}"><i style="background:${x.hex}"></i><b>${esc(x.t)}</b>
         ${top ? "" : `<small>${Math.round((sheet(x.code) || {}).price || 0)} грн</small>`}</button>`;
       const near = st.near.length ? `<h2>Похоже на фото</h2><div class="sws">${st.near.map(k => sw(top ? TOPS.find(x => x.t === k) : pal(k))).join("")}</div>` : "";
-      const G = [["light", "Светлые"], ["grey", "Серые и чёрный"], ["wood", "Под дерево"], ["colour", "Цветные"]];
+      const G = [["light", "Светлые"], ["wood", "Под дерево"], ["grey", "Серые"], ["colour", "Цветные"]], tone = st.tone || (pal(cur) || {}).g || "light";
       return `${all.length > 1 ? `<div class="seg" style="margin:0 2px 10px">${all.map(([k, t]) => `<button data-act="sslot" data-v="${k}" class="${k === slot ? "on" : ""}">${t}</button>`).join("")}</div>` : ""}
         ${st.photo ? `<p class="sub">Нажмите на нужное место фото — подберу похожий цвет.</p><img class="sphoto pick" src="${st.photo}" data-act="spick" alt="Ваше фото">${near}` : ""}
         ${top ? `<div class="sws">${TOPS.map(sw).join("")}</div><p class="hint" style="margin:8px 6px">Цвет для вида. Саму столешницу купите готовой: размер будет в списке покупок.</p>`
-          : G.map(([g, t]) => `<h2>${t}</h2><div class="sws">${PAL.filter(x => x.g === g).map(sw).join("")}</div>`).join("")
-            + `${pal(cur) ? "" : `<p class="sub" style="margin-top:10px">Выбрано: ${esc(colorName(cur))}</p>`}
+          : `<div class="tones">${G.map(([g, t]) => `<button data-act="stone" data-v="${g}" class="${g === tone ? "on" : ""}">${t}</button>`).join("")}</div>
+            <div class="sws">${PAL.filter(x => x.g === tone).map(sw).join("")}</div>
+            <p class="sub" style="margin-top:10px">Выбрано: ${esc(colorName(cur))}</p>
             <div class="btns" style="margin-top:10px"><button class="btn ghost" data-act="sall">Все цвета Viyar</button></div>
             <p class="hint" style="margin:8px 6px">Цена — за лист 18 мм. Экран искажает цвет: до заказа посмотрите образец в магазине.</p>`}`; },
   };
 
   // ---------- действия ----------
-  const go = (page, n) => { st.page = page; if (n != null) st.n = n; st.near = []; V3.st.sel = null; S.screen = "self"; render(); };
+  const plainView = () => { Object.assign(st, { open: "", row: "", glass: false }); V3.mark(null, ""); };
+  const go = (page, n) => { st.page = page; if (n != null) st.n = n; Object.assign(st, { near: [], tone: "" }); if (page !== "step") st.edit = false; plainView(); S.screen = "self"; render(); };
+  const isFront = pid => { const p = S.r && S.r.ok && S.r.parts.find(x => x.pid === pid); return !!p && (p.role === "door" || p.role === "drawer_front"); };
+  function look(pids, only) { // подсветить детали; спрятанные за дверцами — сквозь них
+    st.glass = pids.length > 0 && !pids.every(isFront) || (!pids.length && !!only);
+    V3.mark(pids, only);
+  }
+  function stay(sel, fn) { // список перестроился — нажатая строка остаётся под пальцем
+    const top = () => { const el = [...document.querySelectorAll("[data-act]")].find(x => x.dataset.act === sel.act && x.dataset.id === sel.id); return el ? el.getBoundingClientRect().top : null; };
+    const a = top();
+    fn();
+    const b = top();
+    if (a != null && b != null && Math.abs(a - b) > 1) window.scrollBy(0, b - a);
+  }
   const acts = {
     smode: el => { S.master.mode = el.dataset.v; saveMaster(); haptic(); render(); },
     skitchen: () => begin("kitchen"),
@@ -433,7 +524,33 @@ const SELF = (() => {
       pl.spec.own = { ...(pl.spec.own || {}), [el.dataset.id]: el.dataset.v };
     }),
     sfix: el => { const xs = (st.err && st.err.fix.length ? st.err.fix : (plan().out || {}).fix) || [], f = xs[+el.dataset.i]; if (f) change(pl => Object.assign(pl.spec, f.patch)); },
-    sslot: el => { st.slot = el.dataset.v; st.near = []; render(); },
+    sslot: el => { st.slot = el.dataset.v; st.near = []; st.tone = ""; render(); },
+    stone: el => { st.tone = el.dataset.v; render(); },
+    sopen: el => {
+      const id = el.dataset.id;
+      stay({ act: "sopen", id }, () => {
+        st.open = st.open === id ? "" : id;
+        st.row = "";
+        if (["hard", "build"].includes(st.page)) look([], st.open.startsWith("m:") ? `${st.open.slice(2)}:` : "");
+        render();
+      });
+    },
+    srow: el => { // деталь крепежа или шаг сборки — показать на схеме
+      const { id, at } = el.dataset, on = st.row !== id, only = isOrder() && S.p.modules.some(m => m.id === at) ? `${at}:` : "";
+      st.row = on ? id : "";
+      look(on ? JSON.parse(el.dataset.pids) : [], only);
+      render();
+    },
+    sspot: el => { // из списка покупок — к месту, где это стоит
+      const m = el.dataset.m, i = +el.dataset.i, r = guide().hardware.modules.find(x => x.id === m).rows[i];
+      Object.assign(st, { tab: "where", open: m ? `m:${m}` : "", row: `${m || "один"}/${i}` });
+      look(r.pids, m ? `${m}:` : "");
+      render();
+      const row = document.getElementById(`r-${st.row}`);
+      if (row) row.scrollIntoView({ block: "center" });
+    },
+    stab: el => { st.tab = el.dataset.v; plainView(); render(); },
+    sdid: el => { const k = el.dataset.id, d = { ...(S.p.did || {}) }; if (d[k]) delete d[k]; else d[k] = 1; S.p.did = d; haptic(); save(); render(); },
     scolor: el => change(pl => { pl.col[st.slot] = el.dataset.v; }),
     spick: (el, e) => {
       const b = el.getBoundingClientRect(), c = colorAt(el, (e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height), top = st.slot === "top";
@@ -443,34 +560,40 @@ const SELF = (() => {
     sall: () => openModal({ type: "matpick", key: "self", q: "", kind: "dsp", t: 18 }),
     snext: () => {
       st.kept = true;
-      if (st.n < steps().length - 1) { if (!st.err) save(); return go("step", st.n + 1); }
+      if (st.n < steps().length - 1 && !st.edit) { if (!st.err) save(); return go("step", st.n + 1); }
       save();
       if (S.master.mode !== "master") return go("done");
       detail();
     },
-    sgo: el => go("step", +el.dataset.n),
+    sgo: el => {
+      if (st.page === "done") st.edit = true;
+      else if (+el.dataset.n > st.n) { st.kept = true; if (!st.err) save(); }
+      go("step", +el.dataset.n);
+    },
     spage: el => go(el.dataset.v),
     sback: () => { if (!back()) ACT.home(); },
     sdetail: () => detail(),
     sdone: () => go("done"),
-    scopy: () => copy([...S.r.fittings.map(f => `${f.name.replace(/, пар$/, "")} — ${count(f)}`), ...((plan() && plan().out && plan().out.buy) || []).map(cmText)].join("\n")),
+    scopy: () => copy([...guide().hardware.items.map(x => `${x.title} — ${units(x.take, x.unit)}${x.take > x.n ? ` (нужно ${x.n})` : ""}`), ...extras().map(cmText)].join("\n")),
   };
-  function detail() { V3.plain(false, false); S.tab = isOrder() ? "modules" : "checks"; S.screen = "result"; render(); }
+  function detail(tab) { plainView(); V3.plain(false, false); S.tab = tab || (isOrder() ? "modules" : "checks"); S.screen = "result"; render(); }
   function back() { // true — справились сами
     if (S.modal) return false;
     if (S.screen !== "self") {
       if (S.master.mode !== "master" && S.p && (S.screen === "result" || (S.screen === "wizard" && S.step <= 0)) && S.r && S.r.ok) { go("done"); return true; }
       return false;
     }
-    if (st.page === "step" && st.n > 0) { go("step", st.n - 1); return true; }
+    if (st.page === "step" && st.edit && !st.err) { if (st.kept) save(); go("done"); return true; }
+    if (st.page === "step" && st.n > 0 && !st.edit) { go("step", st.n - 1); return true; }
     if (st.page === "step" && !st.kept && st.photo) { go("photo"); return true; }
     if (st.page === "step" && st.kept && S.r && S.r.ok && !st.err && S.master.mode !== "master") { go("done"); return true; }
-    if (["order", "buy", "build"].includes(st.page)) { go("done"); return true; }
+    if (["order", "hard", "build"].includes(st.page)) { S.master.mode === "master" ? detail(S.tab) : go("done"); return true; }
     if (st.page === "more" && st.from) { go(st.from); return true; }
     return false; // домой
   }
   function opened() { // открыли проект из списка
-    Object.assign(st, { page: "done", n: 0, err: null, near: [], kept: true, photo: loadPhoto(S.p.id), guide: null, slot: isKitchen() ? "front" : "body" });
+    Object.assign(st, { page: "done", n: 0, err: null, near: [], kept: true, photo: loadPhoto(S.p.id), guide: null, slot: isKitchen() ? "front" : "body", edit: false, tone: "" });
+    plainView();
     S.screen = "self";
     render();
   }
@@ -488,7 +611,7 @@ const SELF = (() => {
     home: () => (S.master.mode === "self" ? home() : S.master.mode === "master" ? null : welcome()),
     masterTop: () => `${modeSeg()}`,
     screen: () => PAGE[st.page](),
-    viewKey: () => (S.screen === "self" ? `${st.page}|${st.n}` : ""),
+    viewKey: () => (S.screen === "self" ? `${st.page}|${st.n}|${st.page === "hard" ? st.tab : ""}` : ""),
     setColor(code) { S.modal = null; change(pl => { pl.col[st.slot] = code; }); },
     modals: { sphoto: () => `<div class="head"><h3>Ваше фото</h3><button class="x" data-act="close">✕</button></div><img class="sphoto" src="${st.photo}" alt="Ваше фото">` },
     // для проверок
