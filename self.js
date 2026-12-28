@@ -222,7 +222,7 @@ const SELF = (() => {
       return `<div class="sdots">${all.map(([, t], i) => `<span class="${i === st.n ? "on" : i < st.n ? "done" : ""}">${t}</span>`).join("")}</div>
         ${view("mini")}
         ${trouble()}
-        <h1>${{ wall: "Ваша стена", tech: "Ваша техника", color: "Ваш цвет", size: "Ваши размеры", inside: "Что внутри" }[id] || title}</h1>
+        <h1>${{ wall: "Ваша стена", tech: "Ваша техника", color: "Ваш цвет", size: "Ваши размеры", inside: "Что внутри" }[id] || title}</h1>${id === "wall" ? `<p class="sub">Пока считаем прямую кухню — вдоль одной стены. Угловая будет позже.</p>` : ""}
         ${STEPS[id]()}
         ${bar(`${backBtn}<button class="btn" data-act="snext" ${st.err && last ? "disabled" : ""}>${last ? "Готово" : "Далее"}</button>`,
           !st.err && S.r && S.r.ok && S.r.estimate ? `Материалы примерно ${Math.round(S.r.estimate.total).toLocaleString("ru-RU")} грн` : "")}`;
