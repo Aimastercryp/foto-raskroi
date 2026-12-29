@@ -290,7 +290,10 @@ const SELF = (() => {
     build: () => {
       const g = guide();
       if (!g.ok) return `<h1>Сборка</h1><div class="note error">${esc(g.error)}</div>${tabs()}`;
-      const many = g.modules.length > 1, did = S.p.did || {};
+      const many = g.modules.length > 1, did = Object.fromEntries(Object.entries(S.p.did || {}).filter(([k, v]) => { // детали шага поменяли — отметка снимается
+        const [at, t] = [k.slice(0, k.indexOf("/")), k.slice(k.indexOf("/") + 1)], x = stepsAt(g, at).find(y => y.t === t);
+        if (x && v === 1) v = S.p.did[k] = stepSig(x); // отметка прежней версии
+        return x && v === stepSig(x); }));
       const list = (xs, at) => xs.map((x, i) => { const key = `${at}/${i}`; return `<div class="step1 ${st.row === key ? "on" : ""} ${did[`${at}/${x.t}`] ? "did" : ""}">
         <button class="num1" data-act="sdid" data-id="${esc(`${at}/${x.t}`)}" title="Отметить: сделано" aria-label="Отметить шаг">${did[`${at}/${x.t}`] ? "✓" : i + 1}</button>
         <button class="t" data-act="srow" data-id="${key}" data-at="${esc(at)}" data-pids="${esc(JSON.stringify(x.pids || []))}"><b>${esc(x.t)}</b><span>${esc(cmText(x.d))}</span>${chips(x.need || [], g.hardware)}</button></div>`; }).join("");
@@ -328,19 +331,25 @@ const SELF = (() => {
     if (!st.guide || st.gkey !== key) { st.guide = Engine.call("api.guide(json.loads(P), CAT)", { P }); st.gkey = key; }
     return st.guide;
   }
+  const stepsAt = (g, at) => (at === "до" ? g.before : at === "после" ? g.after : (g.modules.find(m => m.id === at) || (at === "один" && g.modules[0]) || { steps: [] }).steps);
+  const stepSig = x => { // из чего состоит шаг: крепёж и размеры деталей, коротко
+    const s = JSON.stringify([x.need, S.r.parts.filter(p => (x.pids || []).includes(p.pid)).map(p => [p.pid, p.length, p.width, p.thick, p.qty])]);
+    let n = 7; for (const c of s) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+    return n.toString(36);
+  };
   const extras = () => ((plan() && plan().out && plan().out.buy) || []).filter(x => !/^(Стяжки межсекционные|Крепёж к стене|Уголки и дюбели)/.test(x)); // эти уже в списке, с количеством
   function shop(h) {
     const est = S.r.estimate, spots = name => [...h.modules.map(m => [m, m.rows]), [null, h.joins]].map(([m, rows]) => {
       const xs = rows.map((r, i) => [r, i]).filter(([r]) => r.use.some(u => u[0] === name));
       if (!xs.length) return "";
       const li = ([r, i]) => { const n = r.use.find(u => u[0] === name)[1], t = `<span class="t">${esc(cmText(r.part))}${r.n > 1 ? ` <small>× ${r.n}</small>` : ""}</span><b>${n}</b>`;
-        return r.pids.length ? `<button class="spot" data-act="sspot" data-m="${esc(m ? m.id : "")}" data-i="${i}">${t}<i></i></button>` : `<div class="spot">${t}<i class="no"></i></div>`; };
+        return r.pids.length ? `<button class="spot" data-act="sspot" data-m="${esc(m ? m.id : "между")}" data-i="${i}">${t}<i></i></button>` : `<div class="spot">${t}<i class="no"></i></div>`; };
       return `${m && h.modules.length > 1 ? `<h4>${esc(modName(m))}</h4>` : m ? "" : `<h4>Между шкафами</h4>`}${xs.map(li).join("")}`;
     }).join("");
     const item = x => { const l = est && est.lines.find(e => e.name === x.name);
       return fold(`h:${x.name}`, `${hw(x.kind)}<span><b>${esc(x.title)}</b>${x.text ? `<small>${esc(x.text)}</small>` : ""}</span>`,
         `<b>${units(x.n, x.unit)}</b>${x.take > x.n ? `<small>купите ${x.take}</small>` : ""}`,
-        `${x.manual ? `<p class="hint">Количество поменяли вручную.</p>` : ""}${spots(x.name)}${l ? `<p class="hint">Примерно ${money(l.price)} грн за ${x.unit === "пар" ? "пару" : x.unit === "м" ? "метр" : "штуку"}.</p>` : ""}`, "hq"); };
+        `${x.manual ? `<p class="hint">Количество поменяли вручную. По деталям выходит ${units(x.calc, x.unit)}.</p>` : ""}${spots(x.name)}${l ? `<p class="hint">Примерно ${money(l.price)} грн за ${x.unit === "пар" ? "пару" : x.unit === "м" ? "метр" : "штуку"}.</p>` : ""}`, "hq"); };
     const buy = extras();
     return `<p class="sub">Посчитано на всю мебель. Нажмите на строку — покажу, к какой детали.</p>
       ${GROUPS.map(([t, ks]) => { const xs = h.items.filter(x => ks.includes(x.kind)); return xs.length ? `<h2>${t}${ks[0] === "screw" ? ` — всего ${h.screws}` : ""}</h2><div class="sec">${xs.map(item).join("")}</div>` : ""; }).join("") || `<div class="note">Крепёж не нужен.</div>`}
@@ -387,8 +396,10 @@ const SELF = (() => {
     if (!p) return "";
     if (st.page === "hard") { // что вкручивается в эту деталь
       const h = guide().hardware, m = h.modules.find(x => !x.id || pid.startsWith(`${x.id}:`)), use = {};
-      ((m && m.rows) || []).filter(r => r.pids.includes(pid)).forEach(r => r.use.forEach(([k, n]) => { use[k] = (use[k] || 0) + n; }));
-      return `<div class="v3card"><div><b>${esc(p.name)}${p.qty > 1 ? ` × ${p.qty}` : ""}</b>${chips(Object.entries(use), h) || `<small class="hint">Крепёж указан у соседних деталей: к ней прикручивают их.</small>`}</div></div>`;
+      const rs = [...((m && m.rows) || []), ...h.joins].filter(r => r.pids.includes(pid));
+      const mates = [...new Set(rs.flatMap(r => r.pids).map(x => (S.r.parts.find(y => y.pid === x) || p).name))].filter(x => x !== p.name).slice(0, 3); // крепёж строки — на все её детали
+      rs.forEach(r => r.use.forEach(([k, n]) => { use[k] = (use[k] || 0) + n; }));
+      return `<div class="v3card"><div><b>${esc(p.name)}${p.qty > 1 ? ` × ${p.qty}` : ""}</b>${chips(Object.entries(use), h) || `<small class="hint">Крепёж указан у соседних деталей: к ней прикручивают их.</small>`}${mates.length ? `<small class="hint">Количество — вместе с: ${esc(mates.join(", "))}.</small>` : ""}</div></div>`;
     }
     const mid = isOrder() ? pid.slice(0, pid.indexOf(":")) : "";
     if (st.page === "build") return `<div class="v3card"><div><b>${esc(p.name)}</b><small class="hint">${cm(p.length)}×${cm(p.width)} см · ${p.qty} шт</small></div></div>`;
@@ -542,15 +553,17 @@ const SELF = (() => {
       render();
     },
     sspot: el => { // из списка покупок — к месту, где это стоит
-      const m = el.dataset.m, i = +el.dataset.i, r = guide().hardware.modules.find(x => x.id === m).rows[i];
-      Object.assign(st, { tab: "where", open: m ? `m:${m}` : "", row: `${m || "один"}/${i}` });
-      look(r.pids, m ? `${m}:` : "");
+      const m = el.dataset.m, i = +el.dataset.i, h = guide().hardware, joint = m === "между"; // между шкафами: цоколь, столешница
+      const r = (joint ? h.joins : h.modules.find(x => x.id === m).rows)[i];
+      Object.assign(st, { tab: "where", open: m && !joint ? `m:${m}` : "", row: `${m || "один"}/${i}` });
+      look(r.pids, m && !joint ? `${m}:` : "");
       render();
       const row = document.getElementById(`r-${st.row}`);
       if (row) row.scrollIntoView({ block: "center" });
     },
     stab: el => { st.tab = el.dataset.v; plainView(); render(); },
-    sdid: el => { const k = el.dataset.id, d = { ...(S.p.did || {}) }; if (d[k]) delete d[k]; else d[k] = 1; S.p.did = d; haptic(); save(); render(); },
+    sdid: el => { const k = el.dataset.id, d = { ...(S.p.did || {}) }, x = stepsAt(guide(), k.slice(0, k.indexOf("/"))).find(y => y.t === k.slice(k.indexOf("/") + 1));
+      const sig = stepSig(x); if (d[k] === sig) delete d[k]; else d[k] = sig; S.p.did = d; haptic(); save(); render(); },
     scolor: el => change(pl => { pl.col[st.slot] = el.dataset.v; }),
     spick: (el, e) => {
       const b = el.getBoundingClientRect(), c = colorAt(el, (e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height), top = st.slot === "top";
